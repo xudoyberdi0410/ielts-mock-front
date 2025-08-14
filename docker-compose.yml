@@ -1,0 +1,29 @@
+version: "3.9"
+services:
+  web:
+    build: .
+    image: ielts-mock-front:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://host.docker.internal:8000
+    # Uncomment if you want to rebuild automatically on changes in dev
+    # volumes:
+    #   - .:/app
+
+  web-dev:
+    image: node:20-alpine
+    working_dir: /app
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://host.docker.internal:8000
+      # Help file watching inside Docker on Windows/WSL
+      - CHOKIDAR_USEPOLLING=true
+      - WATCHPACK_POLLING=true
+      - TSC_WATCHFILE=UsePolling
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: sh -c "npm ci && npm run dev -- -H 0.0.0.0"

@@ -1,0 +1,13 @@
+# dependencies
+node_modules
+npm-debug.log
+
+# next build output
+.next
+out
+
+# misc
+.DS_Store
+.git
+.gitignore
+.vscode

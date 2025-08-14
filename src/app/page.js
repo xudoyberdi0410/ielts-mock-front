@@ -1,103 +1,135 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.js
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+import { useEffect, useMemo, useState } from "react";
+import { startSession, listQuestions, submitAnswer, finishSession, getResults } from "@/lib/api";
+import FullNameForm from "@/components/FullNameForm";
+import QuestionCard from "@/components/QuestionCard";
+import TimerCountdown from "@/components/TimerCountdown";
+import { shuffleArray } from "@/lib/utils";
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+export default function HomePage() {
+  const [session, setSession] = useState(null);
+  const [questions, setQuestions] = useState([]);
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [completed, setCompleted] = useState(false);
+  const [results, setResults] = useState(null);
+  const [startedAt, setStartedAt] = useState(null);
+
+  useEffect(() => {
+    if (session?.session_id) {
+      listQuestions({ limit: 100, offset: 0 })
+        .then((qs) => {
+          const shuffled = shuffleArray(qs || []).map((q) => ({
+            ...q,
+            answer_options: shuffleArray(q.answer_options || []),
+          }));
+          setQuestions(shuffled);
+        })
+        .catch((e) => setError(String(e.message || e)));
+    }
+  }, [session?.session_id]);
+
+  const begin = async (fullName) => {
+    setError("");
+    try {
+      const s = await startSession(fullName);
+      setSession(s);
+      setStartedAt(Date.now());
+    } catch (e) {
+      setError(String(e.message || e));
+    }
+  };
+
+  const autoFinish = async () => {
+    if (!session || completed) return;
+    try {
+      const finished = await finishSession(session.session_id);
+      setSession(finished);
+      setCompleted(true);
+      const r = await getResults(session.session_id);
+      setResults(r);
+    } catch (e) {
+      setError(String(e.message || e));
+    }
+  };
+
+  const onSelectOption = async (opt) => {
+    if (!session) return;
+    const question = questions[currentIdx];
+    setSubmitting(true);
+    setError("");
+    try {
+      await submitAnswer(session.session_id, { question_id: question.question_id, option_id: opt.option_id });
+      const next = currentIdx + 1;
+      if (next < questions.length) {
+        setCurrentIdx(next);
+      } else {
+        await autoFinish();
+      }
+    } catch (e) {
+      setError(String(e.message || e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const deadlineMs = useMemo(() => {
+    if (!startedAt) return null;
+    const TEN_MIN = 10 * 60 * 1000;
+    return startedAt + TEN_MIN;
+  }, [startedAt]);
+
+  if (!session) {
+    return (
+      <div className="mx-auto max-w-md">
+        <h1 className="text-2xl font-semibold mb-4">Start test</h1>
+        <FullNameForm onSubmit={begin} error={error} />
+      </div>
+    );
+  }
+
+  if (completed && results) {
+    return (
+      <div className="space-y-4">
+        <h2 className="text-xl font-semibold">Results: {results.user_name}</h2>
+        <p>Score: {results.score} / 100 ({results.score_percentage}%)</p>
+        <p>Correct: {results.correct_answers}, Incorrect: {results.incorrect_answers}</p>
+        <div>
+          <h3 className="font-medium mb-2">Answers</h3>
+          <ul className="space-y-2">
+            {results.answers?.map((a, i) => (
+              <li key={i} className="rounded border border-black/10 dark:border-white/10 p-3">
+                <div className="font-medium">Question #{a.question_id}: {a.question_text}</div>
+                <div className="text-sm mt-1">Your answer: {a.selected_option}</div>
+                <div className="text-sm">Correct answer: {a.correct_option}</div>
+                <div className={`text-sm ${a.is_correct ? "text-green-600" : "text-red-600"}`}>
+                  {a.is_correct ? "Correct" : "Wrong"}
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+      </div>
+    );
+  }
+
+  const question = questions[currentIdx];
+
+  return (
+    <div className="space-y-4">
+      {deadlineMs && (
+        <TimerCountdown deadlineMs={deadlineMs} onExpire={autoFinish} />
+      )}
+      <QuestionCard
+        index={currentIdx}
+        total={questions.length}
+        question={question}
+        onSelect={onSelectOption}
+        disabled={submitting}
+        error={error}
+      />
     </div>
   );
 }
